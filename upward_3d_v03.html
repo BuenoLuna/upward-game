@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#e8f2f5">
+<title>UPWARD v0.3 — 3D Island</title>
+<style>
+:root{--ink:#243b4b;--glass:#ffffffdf;--mint:#d3eee5}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#dcecf0;font-family:system-ui,-apple-system,sans-serif;touch-action:none}
+#game{position:relative;width:100%;height:100dvh;overflow:hidden;background:linear-gradient(#eaf3f6,#cfe5df)}
+canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
+.hud{position:absolute;z-index:5;top:max(12px,env(safe-area-inset-top));left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none}
+.brand{color:var(--ink);text-shadow:0 1px #fff}.brand strong{display:block;font-size:16px;letter-spacing:.22em}.brand span{display:block;font-size:9px;letter-spacing:.1em;color:#607887;font-weight:800;margin-top:3px}
+.resources{display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap;max-width:65%}
+.pill{padding:8px 10px;border-radius:30px;background:var(--glass);border:1px solid #fff;color:#294456;font-size:11px;font-weight:850;white-space:nowrap;box-shadow:0 5px 18px #5a829522}
+.topactions{position:absolute;z-index:7;top:max(62px,calc(env(safe-area-inset-top) + 50px));right:14px}
+button{border:1px solid #fff;background:var(--glass);color:#294456;border-radius:16px;padding:11px 13px;font:inherit;font-size:12px;font-weight:850;box-shadow:0 7px 20px #557d9022;touch-action:none;user-select:none}
+button:active,button.active{transform:scale(.96);background:#bfe4d8}
+#mode{background:#d4eee5;border-radius:24px}
+#status{position:absolute;z-index:6;top:17%;left:50%;transform:translateX(-50%);padding:9px 13px;border:1px solid #fff;border-radius:30px;background:var(--glass);color:#587385;font-size:11px;font-weight:750;white-space:nowrap;pointer-events:none;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+.controls{position:absolute;z-index:7;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:flex-end;padding:0 17px;gap:8px}
+.movegroup{display:flex;gap:9px}.move{width:60px;height:60px;border-radius:20px;font-size:23px;padding:0}
+.jump{width:78px;height:78px;border-radius:50%;background:#d3eee5;letter-spacing:.08em}
+.gather{border-radius:30px;background:#fff3d7}
+.buildbar{display:none;position:absolute;z-index:8;left:8px;right:8px;bottom:max(14px,env(safe-area-inset-bottom));gap:6px;justify-content:center;flex-wrap:wrap}
+.buildbar.show{display:flex}.buildbar button{padding:10px 10px;font-size:10px;border-radius:14px}.buildbar button.selected{background:#bfe4d8;outline:2px solid #6fa88f}
+.footer{position:absolute;z-index:4;bottom:5px;left:0;right:0;text-align:center;color:#547082;font-size:9px;pointer-events:none;opacity:.85}
+#toast{position:absolute;z-index:12;left:50%;top:25%;transform:translate(-50%,-8px);padding:9px 14px;border-radius:30px;background:#243b4bee;color:white;font-size:12px;font-weight:750;opacity:0;transition:.2s;pointer-events:none;white-space:nowrap}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#loading{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:#eaf3f6;color:#294456;font-weight:800;letter-spacing:.08em}
+#loading small{display:block;font-weight:600;letter-spacing:0;text-align:center;margin-top:8px;color:#68808c}
+@media(max-height:560px){.topactions{top:56px}.move{width:50px;height:50px}.jump{width:66px;height:66px}#status{top:22%}.buildbar button{padding:7px 8px}}
+</style>
+</head>
+<body>
+<div id="game">
+<canvas id="world"></canvas>
+<div class="hud">
+ <div class="brand"><strong>UPWARD</strong><span id="subtitle">3D PROTOTYPE · EXPLORE</span></div>
+ <div class="resources"><div class="pill" id="wood">🪵 24</div><div class="pill" id="stone">🪨 16</div><div class="pill" id="food">🌿 10</div></div>
+</div>
+<div class="topactions"><button id="mode">MANAGE ISLAND ↗</button></div>
+<div id="status">Explore your 3D island · Gather resources · Build your home</div>
+<div class="controls" id="exploreControls">
+ <div class="movegroup"><button class="move" id="left">◀</button><button class="move" id="right">▶</button></div>
+ <button class="gather" id="gather">GATHER +2 🪵</button>
+ <button class="jump" id="jump">JUMP</button>
+</div>
+<div class="buildbar" id="buildbar">
+ <button data-type="hut" class="selected">🏠 Hut · 8🪵 3🪨</button>
+ <button data-type="farm">🌱 Farm · 6🪵 2🪨</button>
+ <button data-type="camp">🪓 Lumber · 10🪵 4🪨</button>
+</div>
+<div class="footer" id="footer">Hold arrows to walk · Jump · Gather resources · Manage your island</div>
+<div id="toast"></div>
+<div id="loading">BUILDING YOUR ISLAND…<small>Loading the 3D world</small></div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const $=id=>document.getElementById(id);
+const canvas=$('world');
+let scene,camera,renderer,clock,mode='explore',selected='hut',cameraTarget=new THREE.Vector3(0,0,0),toastTimer;
+const held={left:false,right:false};
+const resources={wood:24,stone:16,food:10};
+const costs={hut:{wood:8,stone:3},farm:{wood:6,stone:2},camp:{wood:10,stone:4}};
+const buildings=[],trees=[],rocks=[];
+const player={x:0,z:3,vy:0,grounded:true,speed:0,face:1,root:null,legs:[]};
+const islandTop=1.25, islandRadius=10.8;
+const mats={};
+function mat(color,roughness=1){return new THREE.MeshStandardMaterial({color,roughness})}
+function box(parent,w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);parent.add(m);return m}
+function sphere(parent,r,material,x,y,z,segments=12){const m=new THREE.Mesh(new THREE.SphereGeometry(r,segments,Math.max(6,segments>>1)),material);m.position.set(x,y,z);parent.add(m);return m}
+function say(s){$('toast').textContent=s;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),1450)}
+function updateHUD(){$('wood').textContent='🪵 '+resources.wood;$('stone').textContent='🪨 '+resources.stone;$('food').textContent='🌿 '+resources.food}
+function makeTree(x,z,scale=1){const g=new THREE.Group();g.position.set(x,islandTop,z);g.scale.setScalar(scale);g.add(new THREE.Mesh(new THREE.CylinderGeometry(.13,.18,1.25,7),mats.trunk));const crown=sphere(g,.78,mats.leaf,0,1.55,0,9);sphere(g,.48,mats.leafLight,-.35,1.75,.08,8);sphere(g,.48,mats.leaf, .38,1.65,.08,8);scene.add(g);trees.push({x,z,group:g});}
+function makeRock(x,z){const r=new THREE.Mesh(new THREE.DodecahedronGeometry(.48,0),mats.rock);r.position.set(x,islandTop+.25,z);r.scale.set(1,.7,.85);scene.add(r);rocks.push({x,z,mesh:r});}
+function makeBuilding(type,x,z,starting=false){
+ const g=new THREE.Group();g.position.set(x,islandTop,z);
+ if(type==='hut'||type==='town'){
+  const wall=type==='town'?mats.wallLight:mats.wall;box(g,1.7,1.25,1.5,wall,0,.65,0);
+  const roof=new THREE.Mesh(new THREE.ConeGeometry(1.35,.9,4),type==='town'?mats.roofGold:mats.roof);roof.position.y=1.75;roof.rotation.y=Math.PI/4;g.add(roof);
+  box(g,.34,.68,.06,mats.door,0,.36,.77);
+  const win=box(g,.28,.28,.05,mats.window,.58,.82,.78);
+ }else if(type==='farm'){
+  const plot=box(g,2,.12,1.65,mats.soil,0,.12,0);
+  for(let i=-2;i<=2;i++){const crop=sphere(g,.15,mats.crop,i*.34,.48,0,7);crop.scale.set(.65,1.7,.65);box(g,.06,.36,.06,mats.crop,i*.34,.32,0)}
+ }else if(type==='camp'){
+  box(g,1.7,.22,1.3,mats.woodPile,0,.18,0);
+  for(let i=0;i<4;i++){const log=new THREE.Mesh(new THREE.CylinderGeometry(.12,.12,1.45,7),mats.trunk);log.rotation.z=Math.PI/2;log.position.set(0,.42,(i-1.5)*.2);g.add(log)}
+  box(g,.75,.75,.65,mats.wall,0,.8,0);
+ }
+ scene.add(g);buildings.push({type,x,z,group:g,starting});
+}
+function createPlayer(){
+ const root=new THREE.Group();root.position.set(player.x,islandTop,player.z);scene.add(root);player.root=root;
+ const torso=box(root,.72,1,.42,mats.tunic,0,1.12,0);
+ sphere(root,.34,mats.skin,0,1.88,0,12);
+ sphere(root,.35,mats.hair,0,2.08,-.04,10).scale.set(1,.55,1);
+ box(root,.12,.1,.04,mats.dark,.12,1.9,.29);
+ for(const side of [-1,1]){
+  const leg=box(root,.23,.72,.25,mats.pants,side*.2,.38,0);player.legs.push(leg);
+  box(root,.28,.18,.4,mats.boot,side*.2,.08,.08);
+  box(root,.2,.78,.22,mats.skin,side*.49,1.15,0);
+ }
+}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color('#eaf3f6');scene.fog=new THREE.Fog('#eaf3f6',28,65);
+ camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,120);
+ renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'});
+ renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.6));renderer.setSize(innerWidth,innerHeight,false);
+ renderer.shadowMap.enabled=false;
+ scene.add(new THREE.HemisphereLight(0xffffff,0x83a99b,2.0));
+ const sun=new THREE.DirectionalLight(0xfff2d8,2.3);sun.position.set(-8,16,10);scene.add(sun);
+ mats.grass=mat('#8fc4a7');mats.edge=mat('#648f81');mats.water=mat('#79b9c1');mats.trunk=mat('#8a6c52');mats.leaf=mat('#6fae8e');mats.leafLight=mat('#9acfb0');mats.rock=mat('#91a6a6');mats.wall=mat('#c6a77e');mats.wallLight=mat('#719b89');mats.roof=mat('#8d6c55');mats.roofGold=mat('#e2c27c');mats.door=mat('#765743');mats.window=mat('#bfe2df');mats.soil=mat('#98795b');mats.crop=mat('#79ad70');mats.woodPile=mat('#9b7958');mats.tunic=mat('#4c8b83');mats.skin=mat('#e8b990');mats.hair=mat('#344554');mats.dark=mat('#263c49');mats.pants=mat('#38576b');mats.boot=mat('#273f4d');
+ // Floating island: grass cap, tapered earth body, water underneath
+ const body=new THREE.Mesh(new THREE.CylinderGeometry(7.8,5.1,3.2,9,1),mats.edge);body.position.y=-.35;body.rotation.y=.16;scene.add(body);
+ const cap=new THREE.Mesh(new THREE.CylinderGeometry(islandRadius,islandRadius, .35, 48),mats.grass);cap.position.y=1.08;scene.add(cap);
+ const rim=new THREE.Mesh(new THREE.TorusGeometry(9.9,.22,8,48),mats.leaf);rim.rotation.x=Math.PI/2;rim.position.y=.91;scene.add(rim);
+ const water=new THREE.Mesh(new THREE.CylinderGeometry(5.1,3.5,.7,9),mats.water);water.position.y=-2.25;scene.add(water);
+ // stones around rim
+ for(let i=0;i<16;i++){const a=i*Math.PI*2/16;const r=10.25;const peb=sphere(scene,.17,mats.rock,Math.cos(a)*r,1.32,Math.sin(a)*r,7);peb.scale.set(1,.65,1)}
+ // scenic trees and stones
+ [[-7,-5],[-6,5],[6,-5],[7,4],[-2,-7],[3,7],[0,-8]].forEach((p,i)=>makeTree(p[0],p[1],i%2?.9:1.05));
+ [[-8,0],[7,-1],[-3,7],[4,6]].forEach(p=>makeRock(p[0],p[1]));
+ makeBuilding('town',0,0,true);
+ createPlayer();
+ camera.position.set(0,5.5,11);camera.lookAt(0,1.5,0);
+ clock=new THREE.Clock();$('loading').style.display='none';
+ animate();
+}
+function resize(){if(!renderer||!camera)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight,false)}
+addEventListener('resize',resize);
+function setMode(next){
+ mode=next;const manage=mode==='manage';
+ $('mode').textContent=manage?'EXPLORE CHARACTER ↙':'MANAGE ISLAND ↗';
+ $('subtitle').textContent=manage?'3D PROTOTYPE · ISLAND MANAGEMENT':'3D PROTOTYPE · EXPLORE';
+ $('status').textContent=manage?'Choose a building, then tap an open place on the island':'Walk around your 3D island · Gather resources · Build your home';
+ $('exploreControls').style.display=manage?'none':'flex';$('buildbar').classList.toggle('show',manage);
+ $('footer').textContent=manage?'Select a building · Tap an open spot to place it':'Hold arrows to walk · Jump · Gather resources · Manage your island';
+ if(manage){camera.position.set(0,22,22);cameraTarget.set(0,0,0);camera.lookAt(cameraTarget)}else{camera.position.set(player.x,player.root.position.y+5.2,player.z+10);camera.lookAt(player.x,player.root.position.y+1.2,player.z)}
+}
+$('mode').addEventListener('click',()=>setMode(mode==='explore'?'manage':'explore'));
+$('buildbar').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{selected=b.dataset.type;$('buildbar').querySelectorAll('button').forEach(x=>x.classList.toggle('selected',x===b));say('Selected '+selected)}));
+const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
+canvas.addEventListener('pointerdown',e=>{
+ if(mode!=='manage')return;
+ pointer.x=(e.clientX/innerWidth)*2-1;pointer.y=-(e.clientY/innerHeight)*2+1;raycaster.setFromCamera(pointer,camera);
+ const plane=new THREE.Plane(new THREE.Vector3(0,1,0),-islandTop);const hit=new THREE.Vector3();
+ if(!raycaster.ray.intersectPlane(plane,hit)){say('Tap the island surface');return}
+ const x=Math.round(hit.x*2)/2,z=Math.round(hit.z*2)/2;
+ if(Math.hypot(x,z)>8.7){say('That spot is beyond the build area');return}
+ if(buildings.some(b=>Math.hypot(b.x-x,b.z-z)<1.8)){say('That spot is occupied');return}
+ const cost=costs[selected];if(resources.wood<cost.wood||resources.stone<cost.stone){say('Not enough resources');return}
+ resources.wood-=cost.wood;resources.stone-=cost.stone;makeBuilding(selected,x,z);updateHUD();say('Built '+selected+'!');
+});
+function bindHold(id,key){const el=$(id);const down=e=>{e.preventDefault();held[key]=true;el.classList.add('active');try{el.setPointerCapture(e.pointerId)}catch(_){}};const up=e=>{e.preventDefault();held[key]=false;el.classList.remove('active')};el.addEventListener('pointerdown',down);el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);el.addEventListener('lostpointercapture',up)}
+bindHold('left','left');bindHold('right','right');
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();if(player.grounded){player.vy=7;player.grounded=false}});
+$('gather').addEventListener('click',()=>{
+ const nearTree=trees.reduce((best,t)=>Math.hypot(t.x-player.x,t.z-player.z)<Math.hypot(best.x-player.x,best.z-player.z)?t:best,trees[0]);
+ const nearRock=rocks.reduce((best,r)=>Math.hypot(r.x-player.x,r.z-player.z)<Math.hypot(best.x-player.x,best.z-player.z)?r:best,rocks[0]);
+ if(Math.hypot(nearTree.x-player.x,nearTree.z-player.z)<3.5){resources.wood+=2;say('+2 wood collected')}
+ else if(Math.hypot(nearRock.x-player.x,nearRock.z-player.z)<3.5){resources.stone+=2;say('+2 stone collected')}
+ else{resources.food+=1;say('+1 food gathered')}
+ updateHUD();
+});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')held.left=true;if(e.key==='ArrowRight'||e.key==='d')held.right=true;if((e.key===' '||e.key==='ArrowUp')&&player.grounded){player.vy=7;player.grounded=false}});
+addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='a')held.left=false;if(e.key==='ArrowRight'||e.key==='d')held.right=false});
+function animate(){
+ requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.035),t=clock.elapsedTime;
+ if(mode==='explore'){
+  let moving=false;
+  if(held.left){player.x-=4.2*dt;player.face=-1;moving=true}
+  if(held.right){player.x+=4.2*dt;player.face=1;moving=true}
+  const maxX=Math.sqrt(Math.max(0,islandRadius*islandRadius-player.z*player.z))-.8;
+  player.x=THREE.MathUtils.clamp(player.x,-maxX,maxX);
+  player.vy-=19*dt;player.root.position.y+=player.vy*dt;
+  if(player.root.position.y<=islandTop){player.root.position.y=islandTop;player.vy=0;player.grounded=true}
+  player.root.position.x=player.x;
+  player.root.rotation.y=player.face===1?0:Math.PI;
+  player.legs.forEach((leg,i)=>{leg.rotation.x=moving?Math.sin(t*11+i*Math.PI)*.5:0});
+  const desired=new THREE.Vector3(player.x,player.root.position.y+5.1,player.z+9.5);
+  camera.position.lerp(desired,1-Math.pow(.001,dt));cameraTarget.set(player.x,player.root.position.y+1.15,player.z);camera.lookAt(cameraTarget);
+ }else{
+  camera.position.lerp(new THREE.Vector3(0,22,22),1-Math.pow(.001,dt));cameraTarget.lerp(new THREE.Vector3(0,0,0),1-Math.pow(.001,dt));camera.lookAt(cameraTarget);
+ }
+ renderer.render(scene,camera);
+}
+try{init();updateHUD()}catch(err){$('loading').innerHTML='Could not start the 3D world<small>Refresh the page and check your connection.</small>';console.error(err)}
+</script>
+</body>
+</html>
